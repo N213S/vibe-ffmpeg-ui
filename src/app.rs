@@ -22,7 +22,7 @@ use crate::ui::language_window::render_language_window;
 use crate::ui::log_panel::{render_log_panel, render_log_window};
 use crate::ui::queue_panel::render_queue_panel;
 use crate::ui::settings_panel::render_settings_panel;
-use crate::ui::theme::{BG_PANEL, BORDER_SUBTLE, configure_style_and_fonts};
+use crate::ui::theme::{configure_style_and_fonts, palette};
 use crate::ui::top_bar::render_top_bar;
 use eframe::egui::{self, CentralPanel, Frame, Margin, Panel, Stroke};
 use std::collections::VecDeque;
@@ -513,9 +513,10 @@ impl eframe::App for FfmpegStudioApp {
             )
         });
 
+        let p = palette(ui);
         let panel_frame = Frame::new()
-            .fill(BG_PANEL)
-            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+            .fill(p.bg_panel)
+            .stroke(Stroke::new(1.0, p.border_subtle))
             .inner_margin(Margin::same(12));
 
         let top_actions = Panel::top("top_toolbar")

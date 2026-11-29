@@ -11,10 +11,10 @@ use crate::models::config::{
 };
 use crate::models::media::{LocalFfmpegInfo, MediaInfo, QueuedFile};
 use crate::security::path_guard::compose_output_filename;
-use crate::ui::theme::{
-    ACCENT_AMBER, ACCENT_BLUE, BG_MAIN, BG_PANEL, BORDER_SUBTLE, TEXT_MUTED, card_frame, status_pill,
+use crate::ui::theme::{card_frame, palette, status_pill};
+use eframe::egui::{
+    self, Button, Color32, CornerRadius, Frame, Label, Margin, RichText, Stroke, TextEdit,
 };
-use eframe::egui::{self, Button, CornerRadius, Frame, Label, Margin, RichText, Stroke, TextEdit};
 use std::path::Path;
 
 /// Renders the right-hand multi-mode encoding parameters, output naming, safety guards, and command preview.
@@ -70,7 +70,7 @@ pub fn render_settings_panel(
 
 /// Renders a settings card that consistently spans the full available panel width.
 fn settings_card(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
-    card_frame().show(ui, |ui| {
+    card_frame(ui).show(ui, |ui| {
         ui.set_width(ui.available_width());
         add_contents(ui);
     });
@@ -87,15 +87,23 @@ fn render_mode_selector(
         ui.label(RichText::new(t.mode_section()).strong());
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
+            let p = palette(ui);
             for mode in ConvertMode::ALL {
                 let selected = settings.mode == *mode;
                 let compat = check_mode_compatibility(*mode, first_media);
-                let btn = Button::new(RichText::new(mode_label(lang, *mode)).strong())
+                let label = if selected {
+                    RichText::new(mode_label(lang, *mode))
+                        .strong()
+                        .color(Color32::WHITE)
+                } else {
+                    RichText::new(mode_label(lang, *mode)).strong()
+                };
+                let btn = Button::new(label)
                     .selected(selected)
                     .fill(if selected {
-                        ACCENT_BLUE
+                        p.accent_blue
                     } else {
-                        egui::Color32::from_rgb(35, 42, 58)
+                        p.button_fill
                     });
                 let resp = ui.add_enabled(compat.is_ok(), btn);
                 if let Err(reason) = compat {
@@ -162,7 +170,7 @@ fn render_container_output_section(
         ui.label(RichText::new(t.format_output_section()).strong());
         ui.add_space(4.0);
 
-        ui.label(RichText::new(t.target_format()).size(12.0).color(TEXT_MUTED));
+        ui.label(RichText::new(t.target_format()).size(12.0).color(palette(ui).text_muted));
         ui.add_space(2.0);
 
         let from_ext = first_queued
@@ -172,12 +180,13 @@ fn render_container_output_section(
             .unwrap_or_else(|| "ANY".to_string());
 
         ui.horizontal_wrapped(|ui| {
+            let p = palette(ui);
             status_pill(
                 ui,
                 &format!("{}: {from_ext}", t.from_label()),
-                egui::Color32::from_rgb(100, 116, 139),
+                p.text_muted,
             );
-            ui.label(RichText::new("->").strong().color(TEXT_MUTED));
+            ui.label(RichText::new("->").strong().color(p.text_muted));
 
             let arrow = if settings.format_picker_open { "▲" } else { "▾" };
             let to_btn = Button::new(
@@ -186,9 +195,10 @@ fn render_container_output_section(
                     t.to_label(),
                     settings.container.short_name()
                 ))
-                .strong(),
+                .strong()
+                .color(Color32::WHITE),
             )
-            .fill(ACCENT_BLUE);
+            .fill(p.accent_blue);
             if ui
                 .add(to_btn)
                 .on_hover_text(container_label(lang, settings.container))
@@ -203,7 +213,7 @@ fn render_container_output_section(
             Label::new(
                 RichText::new(container_label(lang, settings.container))
                     .size(11.5)
-                    .color(TEXT_MUTED),
+                    .color(palette(ui).text_muted),
             )
             .wrap(),
         );
@@ -217,7 +227,7 @@ fn render_container_output_section(
         ui.label(
             RichText::new(t.global_affix_label())
                 .size(12.0)
-                .color(TEXT_MUTED),
+                .color(palette(ui).text_muted),
         );
         ui.columns(2, |cols| {
             cols[0].add(
@@ -233,7 +243,7 @@ fn render_container_output_section(
         });
 
         ui.add_space(6.0);
-        ui.label(RichText::new(t.output_folder()).size(12.0).color(TEXT_MUTED));
+        ui.label(RichText::new(t.output_folder()).size(12.0).color(palette(ui).text_muted));
         let folder_label = settings
             .custom_output_dir
             .as_ref()
@@ -261,9 +271,10 @@ fn render_format_picker_popover(
     first_media: Option<&MediaInfo>,
 ) {
     let t = tr(lang);
+    let p = palette(ui);
     Frame::new()
-        .fill(BG_PANEL)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .fill(p.bg_panel)
+        .stroke(Stroke::new(1.0, p.border_subtle))
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::same(8))
         .show(ui, |ui| {
@@ -294,9 +305,16 @@ fn render_format_picker_popover(
                 for mode in ConvertMode::ALL {
                     let selected = settings.mode == *mode;
                     let compat = check_mode_compatibility(*mode, first_media);
-                    let tab_btn = Button::new(RichText::new(mode_label(lang, *mode)).size(11.5))
+                    let label = if selected {
+                        RichText::new(mode_label(lang, *mode))
+                            .size(11.5)
+                            .color(Color32::WHITE)
+                    } else {
+                        RichText::new(mode_label(lang, *mode)).size(11.5)
+                    };
+                    let tab_btn = Button::new(label)
                         .selected(selected)
-                        .fill(if selected { ACCENT_BLUE } else { BG_MAIN });
+                        .fill(if selected { p.accent_blue } else { p.bg_main });
                     let resp = ui.add_enabled(compat.is_ok(), tab_btn);
                     if let Err(reason) = compat {
                         resp.on_disabled_hover_text(incompatibility_tooltip(lang, reason));
@@ -346,9 +364,17 @@ fn render_format_picker_popover(
                                 let compat = check_mode_compatibility(target_mode, first_media);
                                 let selected =
                                     settings.container == *c && settings.mode == target_mode;
-                                let btn = Button::new(RichText::new(c.short_name()).strong().size(11.5))
+                                let label = if selected {
+                                    RichText::new(c.short_name())
+                                        .strong()
+                                        .size(11.5)
+                                        .color(Color32::WHITE)
+                                } else {
+                                    RichText::new(c.short_name()).strong().size(11.5)
+                                };
+                                let btn = Button::new(label)
                                     .min_size(egui::vec2(col_w, 26.0))
-                                    .fill(if selected { ACCENT_BLUE } else { BG_MAIN });
+                                    .fill(if selected { p.accent_blue } else { p.bg_main });
 
                                 let resp = ui.add_enabled(compat.is_ok(), btn);
                                 if let Err(reason) = compat {
@@ -397,7 +423,7 @@ fn render_video_section(
             ui.add_space(6.0);
         }
 
-        ui.label(RichText::new(t.video_codec()).size(12.0).color(TEXT_MUTED));
+        ui.label(RichText::new(t.video_codec()).size(12.0).color(palette(ui).text_muted));
         egui::ComboBox::from_id_salt("vcodec_combo")
             .width(ui.available_width())
             .truncate()
@@ -425,7 +451,7 @@ fn render_video_section(
                 Label::new(
                     RichText::new(t.stream_copy_video_note())
                         .size(11.5)
-                        .color(TEXT_MUTED),
+                        .color(palette(ui).text_muted),
                 )
                 .wrap(),
             );
@@ -433,7 +459,7 @@ fn render_video_section(
         }
 
         ui.add_space(6.0);
-        ui.label(RichText::new(t.encoder_speed()).size(12.0).color(TEXT_MUTED));
+        ui.label(RichText::new(t.encoder_speed()).size(12.0).color(palette(ui).text_muted));
         egui::ComboBox::from_id_salt("speed_combo")
             .width(ui.available_width())
             .truncate()
@@ -471,7 +497,7 @@ fn render_video_section(
         }
 
         ui.add_space(6.0);
-        ui.label(RichText::new(t.pixel_format()).size(12.0).color(TEXT_MUTED));
+        ui.label(RichText::new(t.pixel_format()).size(12.0).color(palette(ui).text_muted));
         egui::ComboBox::from_id_salt("pixfmt_combo")
             .width(ui.available_width())
             .truncate()
@@ -487,7 +513,7 @@ fn render_video_section(
             });
 
         ui.add_space(6.0);
-        ui.label(RichText::new(t.resolution()).size(12.0).color(TEXT_MUTED));
+        ui.label(RichText::new(t.resolution()).size(12.0).color(palette(ui).text_muted));
         egui::ComboBox::from_id_salt("res_combo")
             .width(ui.available_width())
             .truncate()
@@ -519,7 +545,7 @@ fn render_video_section(
         }
 
         ui.add_space(6.0);
-        ui.label(RichText::new(t.frame_rate()).size(12.0).color(TEXT_MUTED));
+        ui.label(RichText::new(t.frame_rate()).size(12.0).color(palette(ui).text_muted));
         egui::ComboBox::from_id_salt("fps_combo")
             .width(ui.available_width())
             .truncate()
@@ -573,7 +599,7 @@ fn render_image_gif_section(ui: &mut egui::Ui, lang: Language, settings: &mut Co
                     Label::new(
                         RichText::new(t.gif_palette_note())
                             .size(11.5)
-                            .color(TEXT_MUTED),
+                            .color(palette(ui).text_muted),
                     )
                     .wrap(),
                 );
@@ -608,7 +634,7 @@ fn render_subtitle_section(ui: &mut egui::Ui, lang: Language) {
             Label::new(
                 RichText::new(t.subtitle_description())
                     .size(12.0)
-                    .color(TEXT_MUTED),
+                    .color(palette(ui).text_muted),
             )
             .wrap(),
         );
@@ -624,7 +650,7 @@ fn render_remux_section(ui: &mut egui::Ui, lang: Language) {
             Label::new(
                 RichText::new(t.remux_description())
                     .size(12.0)
-                    .color(TEXT_MUTED),
+                    .color(palette(ui).text_muted),
             )
             .wrap(),
         );
@@ -647,14 +673,14 @@ fn render_audio_section(
                 Label::new(
                     RichText::new(t.audio_strip_note())
                         .size(11.5)
-                        .color(TEXT_MUTED),
+                        .color(palette(ui).text_muted),
                 )
                 .wrap(),
             );
             ui.add_space(4.0);
         }
 
-        ui.label(RichText::new(t.audio_codec()).size(12.0).color(TEXT_MUTED));
+        ui.label(RichText::new(t.audio_codec()).size(12.0).color(palette(ui).text_muted));
         let prev = settings.audio_codec;
         egui::ComboBox::from_id_salt("acodec_combo")
             .width(ui.available_width())
@@ -694,7 +720,7 @@ fn render_audio_section(
         }
 
         ui.add_space(4.0);
-        ui.label(RichText::new(t.sample_rate()).size(12.0).color(TEXT_MUTED));
+        ui.label(RichText::new(t.sample_rate()).size(12.0).color(palette(ui).text_muted));
         egui::ComboBox::from_id_salt("sr_combo")
             .width(ui.available_width())
             .truncate()
@@ -715,7 +741,7 @@ fn render_audio_section(
             });
 
         ui.add_space(4.0);
-        ui.label(RichText::new(t.channels()).size(12.0).color(TEXT_MUTED));
+        ui.label(RichText::new(t.channels()).size(12.0).color(palette(ui).text_muted));
         egui::ComboBox::from_id_salt("ch_combo")
             .width(ui.available_width())
             .truncate()
@@ -787,20 +813,20 @@ fn render_command_preview(
         match build_command_plan(settings, media, sample_in, Path::new(&sample_out)) {
             Ok(plan) => {
                 let preview = plan.display_preview();
-                ui.add(Label::new(RichText::new(preview).monospace().size(11.0).color(TEXT_MUTED)).wrap());
+                ui.add(Label::new(RichText::new(preview).monospace().size(11.0).color(palette(ui).text_muted)).wrap());
                 for note in &plan.notes {
                     ui.add(
                         Label::new(
                             RichText::new(format!("{} {note}", t.note_prefix()))
                                 .size(11.0)
-                                .color(ACCENT_AMBER),
+                                .color(palette(ui).accent_amber),
                         )
                         .wrap(),
                     );
                 }
             }
             Err(err) => {
-                ui.add(Label::new(RichText::new(err).size(11.5).color(ACCENT_AMBER)).wrap());
+                ui.add(Label::new(RichText::new(err).size(11.5).color(palette(ui).accent_amber)).wrap());
             }
         }
     });

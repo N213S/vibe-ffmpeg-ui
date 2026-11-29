@@ -3,8 +3,7 @@ use crate::i18n::{Language, tr};
 use crate::net::ffmpeg_update::{OFFICIAL_BUILDS_PAGE, open_trusted_url};
 use crate::models::media::{FfmpegInstallState, LocalFfmpegInfo, UpdateCheckState};
 use crate::ui::theme::{
-    ACCENT_AMBER, ACCENT_BLUE, ACCENT_GREEN, ACCENT_RED, BG_MAIN, BG_PANEL, BORDER_SUBTLE,
-    TEXT_MUTED, card_frame, status_pill,
+    ACCENT_AMBER, ACCENT_BLUE, ACCENT_GREEN, ACCENT_RED, card_frame, palette, status_pill,
 };
 use eframe::egui::{
     self, Button, CentralPanel, Color32, CornerRadius, Frame, Label, Margin, RichText, Stroke,
@@ -77,10 +76,11 @@ pub fn render_ffmpeg_setup_window(
             *focus_requested = false;
         }
 
+        let p = palette(ui);
         CentralPanel::default()
             .frame(
                 Frame::central_panel(&ui.style())
-                    .fill(BG_PANEL)
+                    .fill(p.bg_panel)
                     .inner_margin(Margin::same(14)),
             )
             .show(ui, |ui| {
@@ -119,6 +119,7 @@ fn render_setup_contents(
     actions: &mut SetupWindowActions,
 ) {
     let t = tr(lang);
+    let p = palette(ui);
     let is_installing = matches!(install_state, FfmpegInstallState::Installing { .. });
     let is_checking_update = matches!(update_state, UpdateCheckState::Checking);
 
@@ -126,12 +127,12 @@ fn render_setup_contents(
     if ffmpeg.is_ready() {
         Frame::new()
             .fill(Color32::from_rgba_unmultiplied(
-                ACCENT_GREEN.r(),
-                ACCENT_GREEN.g(),
-                ACCENT_GREEN.b(),
+                p.accent_green.r(),
+                p.accent_green.g(),
+                p.accent_green.b(),
                 26,
             ))
-            .stroke(Stroke::new(1.0, ACCENT_GREEN))
+            .stroke(Stroke::new(1.0, p.accent_green))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::same(12))
             .show(ui, |ui| {
@@ -145,17 +146,17 @@ fn render_setup_contents(
                         RichText::new(t.setup_ready_banner())
                             .size(13.5)
                             .strong()
-                            .color(ACCENT_GREEN),
+                            .color(p.accent_green),
                     );
                 });
-                if let Some(ref p) = ffmpeg.ffmpeg_path {
+                if let Some(ref p_path) = ffmpeg.ffmpeg_path {
                     ui.add_space(4.0);
                     ui.add(
                         Label::new(
-                            RichText::new(p.display().to_string())
+                            RichText::new(p_path.display().to_string())
                                 .monospace()
                                 .size(11.0)
-                                .color(TEXT_MUTED),
+                                .color(p.text_muted),
                         )
                         .wrap(),
                     );
@@ -164,12 +165,12 @@ fn render_setup_contents(
     } else {
         Frame::new()
             .fill(Color32::from_rgba_unmultiplied(
-                ACCENT_RED.r(),
-                ACCENT_RED.g(),
-                ACCENT_RED.b(),
+                p.accent_red.r(),
+                p.accent_red.g(),
+                p.accent_red.b(),
                 24,
             ))
-            .stroke(Stroke::new(1.0, ACCENT_RED))
+            .stroke(Stroke::new(1.0, p.accent_red))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::same(12))
             .show(ui, |ui| {
@@ -186,11 +187,11 @@ fn render_setup_contents(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             // Option 1: Automatic WinGet Install
-            card_frame().show(ui, |ui| {
+            card_frame(ui).show(ui, |ui| {
                 ui.label(RichText::new(t.setup_winget_title()).size(13.5).strong());
                 ui.add_space(4.0);
                 ui.add(
-                    Label::new(RichText::new(t.setup_winget_desc()).size(12.0).color(TEXT_MUTED))
+                    Label::new(RichText::new(t.setup_winget_desc()).size(12.0).color(palette(ui).text_muted))
                         .wrap(),
                 );
                 ui.add_space(6.0);
@@ -198,7 +199,7 @@ fn render_setup_contents(
                     RichText::new("winget install --id Gyan.FFmpeg --exact")
                         .monospace()
                         .size(11.5)
-                        .color(ACCENT_BLUE),
+                        .color(palette(ui).accent_blue),
                 );
                 ui.add_space(8.0);
 
@@ -213,15 +214,19 @@ fn render_setup_contents(
                     } else {
                         t.setup_winget_btn()
                     };
-                    let install_btn = Button::new(RichText::new(btn_label).strong()).fill(
-                        if !can_click {
-                            Color32::from_rgb(45, 55, 72)
-                        } else if !ffmpeg.is_ready() || has_ffmpeg_update {
-                            ACCENT_BLUE
-                        } else {
-                            Color32::from_rgb(35, 42, 58)
-                        },
-                    );
+                    let use_accent = can_click && (!ffmpeg.is_ready() || has_ffmpeg_update);
+                    let label = if use_accent {
+                        RichText::new(btn_label).strong().color(Color32::WHITE)
+                    } else {
+                        RichText::new(btn_label).strong()
+                    };
+                    let install_btn = Button::new(label).fill(if !can_click {
+                        p.button_disabled_fill
+                    } else if use_accent {
+                        p.accent_blue
+                    } else {
+                        p.button_fill
+                    });
                     if ui.add_enabled(can_click, install_btn).clicked() {
                         actions.install_winget = true;
                         ui.ctx().request_repaint_of(ViewportId::ROOT);
@@ -237,7 +242,7 @@ fn render_setup_contents(
                         Label::new(
                             RichText::new(t.setup_winget_unavailable())
                                 .size(11.5)
-                                .color(ACCENT_AMBER),
+                                .color(palette(ui).accent_amber),
                         )
                         .wrap(),
                     );
@@ -252,7 +257,7 @@ fn render_setup_contents(
                                 RichText::new(latest_line)
                                     .monospace()
                                     .size(11.5)
-                                    .color(TEXT_MUTED),
+                                    .color(palette(ui).text_muted),
                             )
                             .wrap(),
                         );
@@ -271,7 +276,7 @@ fn render_setup_contents(
                     FfmpegInstallState::Failed(err) => {
                         ui.add_space(6.0);
                         ui.add(
-                            Label::new(RichText::new(err).size(12.0).color(ACCENT_RED)).wrap(),
+                            Label::new(RichText::new(err).size(12.0).color(palette(ui).accent_red)).wrap(),
                         );
                     }
                 }
@@ -279,8 +284,8 @@ fn render_setup_contents(
                 if !install_logs.is_empty() {
                     ui.add_space(6.0);
                     Frame::new()
-                        .fill(BG_MAIN)
-                        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                        .fill(p.bg_main)
+                        .stroke(Stroke::new(1.0, p.border_subtle))
                         .corner_radius(CornerRadius::same(6))
                         .inner_margin(Margin::same(8))
                         .show(ui, |ui| {
@@ -296,7 +301,7 @@ fn render_setup_contents(
                                                 RichText::new(line)
                                                     .monospace()
                                                     .size(11.0)
-                                                    .color(TEXT_MUTED),
+                                                    .color(palette(ui).text_muted),
                                             )
                                             .wrap(),
                                         );
@@ -309,14 +314,14 @@ fn render_setup_contents(
             ui.add_space(10.0);
 
             // Option 2: Check Official Release & Manual Download (gyan.dev)
-            card_frame().show(ui, |ui| {
+            card_frame(ui).show(ui, |ui| {
                 ui.label(RichText::new(t.setup_official_title()).size(13.5).strong());
                 ui.add_space(4.0);
                 ui.add(
                     Label::new(
                         RichText::new(t.setup_official_desc())
                             .size(12.0)
-                            .color(TEXT_MUTED),
+                            .color(palette(ui).text_muted),
                     )
                     .wrap(),
                 );
@@ -327,7 +332,7 @@ fn render_setup_contents(
                             RichText::new(app_dir.display().to_string())
                                 .monospace()
                                 .size(11.0)
-                                .color(TEXT_MUTED),
+                                .color(palette(ui).text_muted),
                         )
                         .wrap(),
                     );
@@ -346,7 +351,7 @@ fn render_setup_contents(
                     }
 
                     let download_btn = Button::new(RichText::new(t.setup_open_download_btn()).strong())
-                        .fill(Color32::from_rgb(35, 42, 58));
+                        .fill(p.button_fill);
                     if ui.add(download_btn).clicked() {
                         let _ = open_trusted_url(OFFICIAL_BUILDS_PAGE);
                     }
@@ -389,7 +394,7 @@ fn render_setup_contents(
                                 ui.label(
                                     RichText::new(format!("git: {git_ver}"))
                                         .size(11.5)
-                                        .color(TEXT_MUTED),
+                                        .color(palette(ui).text_muted),
                                 );
                             }
                         });
@@ -397,7 +402,7 @@ fn render_setup_contents(
                     UpdateCheckState::Error(err) => {
                         ui.add_space(6.0);
                         ui.add(
-                            Label::new(RichText::new(err).size(11.5).color(ACCENT_RED)).wrap(),
+                            Label::new(RichText::new(err).size(11.5).color(palette(ui).accent_red)).wrap(),
                         );
                     }
                 }

@@ -2,8 +2,8 @@ use crate::ffmpeg::report_export::ReportExportFormat;
 use crate::i18n::{Language, tr};
 use crate::models::media::{MediaInfo, QueuedFile, StreamDetail, format_bytes, format_duration};
 use crate::ui::theme::{
-    ACCENT_AMBER, ACCENT_BLUE, ACCENT_GREEN, ACCENT_RED, BG_MAIN, BORDER_SUBTLE, TEXT_MUTED,
-    card_frame, standard_button_height, status_pill, uniform_button, uniform_button_width,
+    ACCENT_AMBER, ACCENT_BLUE, ACCENT_RED, card_frame, palette, standard_button_height,
+    status_pill, uniform_button, uniform_button_width,
 };
 use eframe::egui::{self, CornerRadius, Frame, Label, Margin, RichText, Stroke};
 
@@ -36,7 +36,7 @@ pub fn render_inspector_panel(
                         Label::new(
                             RichText::new(t.inspector_empty_hint())
                                 .size(12.5)
-                                .color(TEXT_MUTED),
+                                .color(palette(ui).text_muted),
                         )
                         .wrap(),
                     );
@@ -130,9 +130,10 @@ pub fn render_inspector_panel(
                 }
                 if *export_menu_open && item.media.is_some() {
                     ui.add_space(6.0);
+                    let p = palette(ui);
                     Frame::new()
-                        .fill(BG_MAIN)
-                        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                        .fill(p.bg_main)
+                        .stroke(Stroke::new(1.0, p.border_subtle))
                         .corner_radius(CornerRadius::same(6))
                         .inner_margin(Margin::same(8))
                         .show(ui, |ui| {
@@ -161,7 +162,7 @@ pub fn render_inspector_panel(
                         RichText::new(item.input_path.display().to_string())
                             .monospace()
                             .size(11.0)
-                            .color(TEXT_MUTED),
+                            .color(palette(ui).text_muted),
                     )
                     .wrap(),
                 );
@@ -179,7 +180,7 @@ pub fn render_inspector_panel(
                         ui.label(
                             RichText::new(t.inspecting_streams())
                                 .size(12.5)
-                                .color(TEXT_MUTED),
+                                .color(palette(ui).text_muted),
                         );
                     });
                 });
@@ -207,14 +208,14 @@ pub fn render_inspector_panel(
 }
 
 fn inspector_card(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
-    card_frame().show(ui, |ui| {
+    card_frame(ui).show(ui, |ui| {
         ui.set_width(ui.available_width());
         add_contents(ui);
     });
 }
 
 fn kv_row(ui: &mut egui::Ui, label: &str, value: &str) {
-    ui.label(RichText::new(label).size(12.0).color(TEXT_MUTED));
+    ui.label(RichText::new(label).size(12.0).color(palette(ui).text_muted));
     ui.add(Label::new(RichText::new(value).size(12.0)).wrap());
     ui.end_row();
 }
@@ -305,11 +306,12 @@ fn render_stream_card(ui: &mut egui::Ui, lang: Language, stream: &StreamDetail) 
         } else {
             stream.codec_type.to_ascii_uppercase()
         };
+        let p = palette(ui);
         let badge_color = match stream.codec_type.as_str() {
-            "video" => ACCENT_BLUE,
-            "audio" => ACCENT_GREEN,
-            "subtitle" => ACCENT_AMBER,
-            _ => TEXT_MUTED,
+            "video" => p.accent_blue,
+            "audio" => p.accent_green,
+            "subtitle" => p.accent_amber,
+            _ => p.text_muted,
         };
 
         ui.horizontal_wrapped(|ui| {
@@ -327,7 +329,7 @@ fn render_stream_card(ui: &mut egui::Ui, lang: Language, stream: &StreamDetail) 
                 status_pill(ui, "Cover Art", ACCENT_AMBER);
             }
             if let Some(ref code) = stream.language {
-                status_pill(ui, code, TEXT_MUTED);
+                status_pill(ui, code, p.text_muted);
             }
         });
 
@@ -440,9 +442,10 @@ fn render_raw_json_card(
 
         if *raw_json_open {
             ui.add_space(6.0);
+            let p = palette(ui);
             Frame::new()
-                .fill(BG_MAIN)
-                .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                .fill(p.bg_main)
+                .stroke(Stroke::new(1.0, p.border_subtle))
                 .corner_radius(CornerRadius::same(6))
                 .inner_margin(Margin::same(8))
                 .show(ui, |ui| {
@@ -458,7 +461,7 @@ fn render_raw_json_card(
                                     RichText::new(&media.raw_json)
                                         .monospace()
                                         .size(11.0)
-                                        .color(TEXT_MUTED),
+                                        .color(palette(ui).text_muted),
                                 )
                                 .wrap(),
                             );

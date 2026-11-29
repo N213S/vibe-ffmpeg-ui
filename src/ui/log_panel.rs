@@ -1,7 +1,6 @@
 use crate::i18n::{Language, tr};
 use crate::ui::theme::{
-    ACCENT_BLUE, BG_PANEL, TEXT_MUTED, standard_button_height, uniform_button,
-    uniform_button_width,
+    palette, standard_button_height, uniform_button, uniform_button_width,
 };
 use eframe::egui::{
     self, Button, CentralPanel, Frame, Label, Margin, RichText, ViewportBuilder, ViewportClass,
@@ -29,6 +28,7 @@ pub fn render_log_panel(
             *expanded = !*expanded;
         }
 
+        let p = palette(ui);
         let btn_w = uniform_button_width(
             ui,
             &[t.pop_out_window(), t.copy_log(), t.clear_log()],
@@ -36,9 +36,9 @@ pub fn render_log_panel(
         );
         let btn_h = standard_button_height(ui);
         let pop_fill = if *window_open {
-            ACCENT_BLUE
+            p.accent_blue
         } else {
-            egui::Color32::from_rgb(35, 42, 58)
+            p.button_fill
         };
         if uniform_button(ui, t.pop_out_window(), btn_w, btn_h, Some(pop_fill)).clicked() {
             *window_open = !*window_open;
@@ -102,10 +102,11 @@ pub fn render_log_window(
             return;
         }
 
+        let p = palette(ui);
         CentralPanel::default()
             .frame(
                 Frame::central_panel(&ui.style())
-                    .fill(BG_PANEL)
+                    .fill(p.bg_panel)
                     .inner_margin(Margin::same(12)),
             )
             .show(ui, |ui| {
@@ -166,20 +167,26 @@ fn render_log_entries(
         .stick_to_bottom(true)
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            let p = palette(ui);
             if logs.is_empty() {
                 ui.add(
                     Label::new(
                         RichText::new(t.no_logs_yet())
                             .size(12.0)
-                            .color(TEXT_MUTED),
+                            .color(p.text_muted),
                     )
                     .wrap(),
                 );
             } else {
                 for line in logs {
                     ui.add(
-                        Label::new(RichText::new(line).monospace().size(11.5).color(TEXT_MUTED))
-                            .wrap(),
+                        Label::new(
+                            RichText::new(line)
+                                .monospace()
+                                .size(11.5)
+                                .color(p.text_muted),
+                        )
+                        .wrap(),
                     );
                 }
             }

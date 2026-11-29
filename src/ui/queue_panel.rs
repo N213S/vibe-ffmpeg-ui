@@ -3,7 +3,7 @@ use crate::models::config::ConversionSettings;
 use crate::models::media::{AppWorkspaceMode, FileStatus, QueuedFile, format_bytes, format_duration};
 use crate::security::path_guard::compose_output_filename;
 use crate::ui::theme::{
-    ACCENT_AMBER, ACCENT_BLUE, ACCENT_GREEN, ACCENT_RED, TEXT_MUTED, card_frame,
+    ACCENT_AMBER, ACCENT_BLUE, ACCENT_GREEN, ACCENT_RED, adaptive_accent, card_frame, palette,
     standard_button_height, status_pill, uniform_button, uniform_button_width,
 };
 use eframe::egui::{self, Label, ProgressBar, RichText, Stroke, TextEdit};
@@ -32,6 +32,7 @@ pub fn render_queue_panel(
 ) -> QueueActions {
     let mut actions = QueueActions::default();
     let t = tr(lang);
+    let p = palette(ui);
 
     if is_hovering_files {
         status_pill(ui, t.drop_hover_hint(), ACCENT_BLUE);
@@ -40,7 +41,7 @@ pub fn render_queue_panel(
 
     if queue.is_empty() {
         ui.centered_and_justified(|ui| {
-            card_frame().show(ui, |ui| {
+            card_frame(ui).show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(32.0);
                     ui.add(
@@ -53,7 +54,7 @@ pub fn render_queue_panel(
                     );
                     ui.add_space(8.0);
                     ui.add(
-                        Label::new(RichText::new(t.drop_empty_subtitle()).color(TEXT_MUTED))
+                        Label::new(RichText::new(t.drop_empty_subtitle()).color(p.text_muted))
                             .wrap(),
                     );
                     ui.add_space(16.0);
@@ -106,12 +107,13 @@ fn render_file_card(
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| item.input_path.display().to_string());
 
+    let p = palette(ui);
     let is_selected_for_inspect =
         workspace_mode == AppWorkspaceMode::Inspect && selected_file_id == Some(item.id);
     let frame = if is_selected_for_inspect {
-        card_frame().stroke(Stroke::new(1.5, ACCENT_BLUE))
+        card_frame(ui).stroke(Stroke::new(1.5, p.accent_blue))
     } else {
-        card_frame()
+        card_frame(ui)
     };
 
     frame.show(ui, |ui| {
@@ -164,7 +166,7 @@ fn render_file_card(
                 Label::new(
                     RichText::new(format!("{summary}{size_txt}"))
                         .size(12.0)
-                        .color(TEXT_MUTED),
+                        .color(p.text_muted),
                 )
                 .wrap(),
             );
@@ -173,7 +175,7 @@ fn render_file_card(
                 Label::new(
                     RichText::new(format!("{} {err}", t.probe_error_prefix()))
                         .size(12.0)
-                        .color(ACCENT_RED),
+                        .color(adaptive_accent(ui, ACCENT_RED)),
                 )
                 .wrap(),
             );
@@ -181,7 +183,7 @@ fn render_file_card(
             ui.label(
                 RichText::new(t.inspecting_streams())
                     .size(12.0)
-                    .color(TEXT_MUTED),
+                    .color(p.text_muted),
             );
         }
 
@@ -196,7 +198,7 @@ fn render_file_card(
                 );
 
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(t.output_label()).size(12.0).color(TEXT_MUTED));
+                ui.label(RichText::new(t.output_label()).size(12.0).color(p.text_muted));
                 ui.add_enabled(
                     editable,
                     TextEdit::singleline(&mut item.custom_stem)
@@ -208,7 +210,7 @@ fn render_file_card(
                         .monospace()
                         .size(12.5)
                         .strong()
-                        .color(ACCENT_BLUE),
+                        .color(p.accent_blue),
                 );
 
                 if !settings.output_prefix.trim().is_empty()
@@ -223,7 +225,7 @@ fn render_file_card(
                     ui.label(
                         RichText::new(format!("-> {preview_name}"))
                             .size(11.5)
-                            .color(TEXT_MUTED),
+                            .color(p.text_muted),
                     );
                 }
             });
@@ -252,7 +254,7 @@ fn render_file_card(
                         Label::new(
                             RichText::new(metrics.join("  |  "))
                                 .size(11.5)
-                                .color(TEXT_MUTED),
+                                .color(p.text_muted),
                         )
                         .wrap(),
                     );

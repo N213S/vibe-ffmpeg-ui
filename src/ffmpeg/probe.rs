@@ -53,6 +53,9 @@ struct FfprobeStream {
     bit_rate: Option<String>,
     disposition: Option<FfprobeDisposition>,
     sample_rate: Option<String>,
+    bits_per_raw_sample: Option<String>,
+    bits_per_sample: Option<u32>,
+    sample_fmt: Option<String>,
     channels: Option<u32>,
     channel_layout: Option<String>,
     #[serde(default)]
@@ -63,6 +66,8 @@ struct FfprobeStream {
 struct FfprobeDisposition {
     #[serde(default)]
     default: i32,
+    #[serde(default)]
+    forced: i32,
     #[serde(default)]
     attached_pic: i32,
 }
@@ -97,7 +102,11 @@ pub fn probe_media(ffprobe_path: &Path, input_path: &Path) -> Result<MediaInfo, 
         ));
     }
 
-    parse_ffprobe_json(&stdout, out.status.success())
+    let mut info = parse_ffprobe_json(&stdout, out.status.success())?;
+    if let Ok(meta) = std::fs::metadata(input_path) {
+        info.file_size_bytes = meta.len();
+    }
+    Ok(info)
 }
 
 /// Parses `ffprobe` JSON output into `MediaInfo`.
@@ -149,10 +158,49 @@ pub fn parse_ffprobe_json(json_str: &str, exit_ok: bool) -> Result<MediaInfo, St
                 .or(stream.r_frame_rate.as_deref()),
         );
         let is_default = stream.disposition.as_ref().is_some_and(|d| d.default == 1);
+        let is_forced = stream.disposition.as_ref().is_some_and(|d| d.forced == 1);
         let attached_pic = stream
             .disposition
             .as_ref()
             .is_some_and(|d| d.attached_pic == 1);
+
+        let nb_frames = stream
+            .nb_frames
+            .as_deref()
+            .and_then(|s| s.parse::<u64>().ok())
+            .or_else(|| {
+                tag_lookup_ci(&stream.tags, "NUMBER_OF_FRAMES")
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+            });
+        let duration_secs = stream
+            .duration
+            .as_deref()
+            .and_then(|s| s.parse::<f64>().ok())
+            .or_else(|| tag_lookup_ci(&stream.tags, "DURATION").and_then(parse_hms_duration));
+        let bit_rate = stream
+            .bit_rate
+            .as_deref()
+            .and_then(|s| s.parse::<u64>().ok())
+            .or_else(|| {
+                tag_lookup_ci(&stream.tags, "BPS").and_then(|s| s.trim().parse::<u64>().ok())
+            });
+
+        let bit_depth = if kind == "audio" {
+            stream
+                .bits_per_raw_sample
+                .as_deref()
+                .and_then(|s| s.parse::<u32>().ok())
+                .filter(|&b| b > 0)
+                .or_else(|| stream.bits_per_sample.filter(|&b| b > 0))
+                .or_else(|| match stream.sample_fmt.as_deref() {
+                    Some("u8" | "u8p") => Some(8),
+                    Some("s16" | "s16p") => Some(16),
+                    Some("s32" | "s32p") => Some(32),
+                    _ => None,
+                })
+        } else {
+            None
+        };
 
         info.streams.push(StreamDetail {
             index: stream.index.unwrap_or(idx),
@@ -174,15 +222,17 @@ pub fn parse_ffprobe_json(json_str: &str, exit_ok: bool) -> Result<MediaInfo, St
             fps: stream_fps,
             avg_frame_rate: stream.avg_frame_rate.clone(),
             r_frame_rate: stream.r_frame_rate.clone(),
-            nb_frames: stream.nb_frames.as_deref().and_then(|s| s.parse::<u64>().ok()),
-            duration_secs: stream.duration.as_deref().and_then(|s| s.parse::<f64>().ok()),
-            bit_rate: stream.bit_rate.as_deref().and_then(|s| s.parse::<u64>().ok()),
+            nb_frames,
+            duration_secs,
+            bit_rate,
             sample_rate: stream.sample_rate.as_deref().and_then(|s| s.parse::<u32>().ok()),
+            bit_depth,
             channels: stream.channels,
             channel_layout: stream.channel_layout.clone(),
             language: stream.tags.get("language").cloned(),
             title: stream.tags.get("title").cloned(),
             is_default,
+            is_forced,
             is_attached_pic: attached_pic,
             tags: stream.tags.into_iter().collect(),
         });
@@ -265,6 +315,40 @@ fn parse_fraction(raw: Option<&str>) -> Option<f64> {
     }
 }
 
+fn tag_lookup_ci<'a>(tags: &'a BTreeMap<String, String>, base: &str) -> Option<&'a str> {
+    let target_upper = base.to_ascii_uppercase();
+    if let Some((_, v)) = tags.iter().find(|(k, _)| k.to_ascii_uppercase() == target_upper) {
+        return Some(v.as_str());
+    }
+    let eng_upper = format!("{target_upper}-ENG");
+    if let Some((_, v)) = tags.iter().find(|(k, _)| k.to_ascii_uppercase() == eng_upper) {
+        return Some(v.as_str());
+    }
+    let prefix_upper = format!("{target_upper}-");
+    tags.iter()
+        .find(|(k, _)| k.to_ascii_uppercase().starts_with(&prefix_upper))
+        .map(|(_, v)| v.as_str())
+}
+
+fn parse_hms_duration(raw: &str) -> Option<f64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if !trimmed.contains(':') {
+        return trimmed.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0);
+    }
+    let parts: Vec<&str> = trimmed.split(':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let hours: f64 = parts[0].parse().ok()?;
+    let mins: f64 = parts[1].parse().ok()?;
+    let secs: f64 = parts[2].parse().ok()?;
+    let total = hours * 3600.0 + mins * 60.0 + secs;
+    (total.is_finite() && total >= 0.0).then_some(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,5 +392,52 @@ mod tests {
         let report = info.formatted_report(Path::new("sample.mp4"));
         assert!(report.contains("mov,mp4,m4a,3gp,3g2,mj2"));
         assert!(report.contains("1920x1080"));
+    }
+
+    #[test]
+    fn parses_mkv_tag_fallbacks_and_forced_disposition() {
+        let mkv = r#"{
+            "format": {
+                "format_name": "matroska,webm",
+                "duration": "8348.384000",
+                "size": "8185180634"
+            },
+            "streams": [
+                {
+                    "index": 0,
+                    "codec_type": "video",
+                    "codec_name": "hevc",
+                    "width": 1920,
+                    "height": 800,
+                    "disposition": { "default": 1, "forced": 0 },
+                    "tags": {
+                        "BPS-eng": "6869919",
+                        "DURATION-eng": "02:19:08.382000000",
+                        "NUMBER_OF_FRAMES-eng": "200161"
+                    }
+                },
+                {
+                    "index": 1,
+                    "codec_type": "subtitle",
+                    "codec_name": "hdmv_pgs_subtitle",
+                    "disposition": { "default": 0, "forced": 1 },
+                    "tags": {
+                        "language": "eng",
+                        "title": "Forced Signs"
+                    }
+                }
+            ]
+        }"#;
+        let info = parse_ffprobe_json(mkv, true).unwrap();
+        assert_eq!(info.streams[0].bit_rate, Some(6_869_919));
+        assert_eq!(info.streams[0].nb_frames, Some(200_161));
+        assert!((info.streams[0].duration_secs.unwrap() - 8348.382).abs() < 0.001);
+        assert!(info.streams[0].is_default);
+        assert!(!info.streams[0].is_forced);
+        assert!(info.streams[1].is_forced);
+        assert_eq!(
+            crate::models::media::format_streams_summary(&info),
+            "2 (1 Video, 1 Subtitle)"
+        );
     }
 }

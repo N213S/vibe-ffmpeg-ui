@@ -1,4 +1,9 @@
-use crate::models::media::{MediaInfo, format_bytes, format_duration};
+use crate::models::media::{
+    MediaInfo, StreamDetail, display_clean_path, format_aspect_ratio, format_bytes,
+    format_duration, format_streams_summary, friendly_image_codec_label, is_mkv_statistics_tag,
+    stream_type_badge,
+};
+use crate::models::timestamp::format_metadata_value;
 use crate::security::path_guard::sanitize_file_stem;
 use std::fmt::Write as _;
 use std::fs;
@@ -98,8 +103,9 @@ pub fn export_report_to_file(
 }
 
 fn container_rows(media: &MediaInfo, file_path: &Path) -> Vec<(String, String)> {
+    let is_pure_still_image = media.is_still_image && !media.has_audio;
     let mut rows = Vec::new();
-    rows.push(("File".to_string(), file_path.display().to_string()));
+    rows.push(("File".to_string(), display_clean_path(file_path)));
     let fmt = match media.format_long_name.as_deref() {
         Some(long) if !long.is_empty() => format!("{} ({long})", media.format_name),
         _ => media.format_name.clone(),
@@ -113,33 +119,48 @@ fn container_rows(media: &MediaInfo, file_path: &Path) -> Vec<(String, String)> 
             media.file_size_bytes
         ),
     ));
-    if let Some(dur) = media.duration_secs {
-        rows.push((
-            "Duration".to_string(),
-            format!("{} ({dur:.3} s)", format_duration(dur)),
-        ));
-    }
-    if let Some(start) = media.start_time_secs {
-        rows.push(("Start Time".to_string(), format!("{start:.3} s")));
-    }
-    if let Some(br) = media.bit_rate {
-        rows.push((
-            "Overall Bitrate".to_string(),
-            format!("{} kbps ({br} bps)", br / 1000),
-        ));
+    if !is_pure_still_image {
+        if let Some(dur) = media.duration_secs {
+            rows.push((
+                "Duration".to_string(),
+                format!("{} ({dur:.3} s)", format_duration(dur)),
+            ));
+        }
+        if let Some(start) = media.start_time_secs {
+            rows.push(("Start Time".to_string(), format!("{start:.3} s")));
+        }
+        if let Some(br) = media.bit_rate {
+            rows.push((
+                "Overall Bitrate".to_string(),
+                format!("{} kbps ({br} bps)", br / 1000),
+            ));
+        }
     }
     if let Some(score) = media.probe_score {
-        rows.push(("Probe Score".to_string(), format!("{score}/100")));
+        let score_txt = if is_pure_still_image {
+            format!("{score}/100 (standard for still image)")
+        } else {
+            format!("{score}/100")
+        };
+        rows.push(("Probe Score".to_string(), score_txt));
     }
-    rows.push(("Streams".to_string(), media.streams.len().to_string()));
+    rows.push(("Streams".to_string(), format_streams_summary(media)));
     rows
 }
 
-fn stream_rows(s: &crate::models::media::StreamDetail) -> Vec<(String, String)> {
+fn stream_rows(s: &StreamDetail, is_pure_still_image: bool) -> Vec<(String, String)> {
+    let is_image_stream =
+        s.is_attached_pic || (is_pure_still_image && s.codec_type == "video");
     let mut rows = Vec::new();
-    let codec = match s.codec_long_name.as_deref() {
-        Some(long) if !long.is_empty() => format!("{} ({long})", s.codec_name),
-        _ => s.codec_name.clone(),
+    let codec = if is_image_stream
+        && let Some(friendly) = friendly_image_codec_label(&s.codec_name)
+    {
+        format!("{} ({friendly})", s.codec_name)
+    } else {
+        match s.codec_long_name.as_deref() {
+            Some(long) if !long.is_empty() => format!("{} ({long})", s.codec_name),
+            _ => s.codec_name.clone(),
+        }
     };
     rows.push(("Codec".to_string(), codec));
     if let Some(ref p) = s.profile {
@@ -154,6 +175,11 @@ fn stream_rows(s: &crate::models::media::StreamDetail) -> Vec<(String, String)> 
     }
     if let (Some(w), Some(h)) = (s.width, s.height) {
         rows.push(("Resolution".to_string(), format!("{w}x{h}")));
+        if is_image_stream
+            && let Some(ar) = format_aspect_ratio(w, h)
+        {
+            rows.push(("Aspect Ratio".to_string(), ar));
+        }
     }
     if let Some(ref pix) = s.pixel_format {
         rows.push(("Pixel Format".to_string(), pix.clone()));
@@ -171,7 +197,9 @@ fn stream_rows(s: &crate::models::media::StreamDetail) -> Vec<(String, String)> 
     if !color.is_empty() {
         rows.push(("Color".to_string(), color.join(" / ")));
     }
-    if let Some(fps) = s.fps {
+    if !is_image_stream
+        && let Some(fps) = s.fps
+    {
         let avg = s.avg_frame_rate.as_deref().unwrap_or("-");
         let r = s.r_frame_rate.as_deref().unwrap_or("-");
         rows.push((
@@ -179,11 +207,21 @@ fn stream_rows(s: &crate::models::media::StreamDetail) -> Vec<(String, String)> 
             format!("{fps:.3} fps (avg: {avg}, r: {r})"),
         ));
     }
-    if let Some(frames) = s.nb_frames {
-        rows.push(("Frames".to_string(), frames.to_string()));
+    if !is_image_stream
+        && let Some(frames) = s.nb_frames
+    {
+        let count_label = if s.codec_type == "subtitle" {
+            "Elements"
+        } else {
+            "Frames"
+        };
+        rows.push((count_label.to_string(), frames.to_string()));
     }
     if let Some(sr) = s.sample_rate {
         rows.push(("Sample Rate".to_string(), format!("{sr} Hz")));
+    }
+    if let Some(bd) = s.bit_depth {
+        rows.push(("Bit Depth".to_string(), format!("{bd}-bit")));
     }
     if let Some(ch) = s.channels {
         let layout = s
@@ -196,11 +234,16 @@ fn stream_rows(s: &crate::models::media::StreamDetail) -> Vec<(String, String)> 
     if let Some(br) = s.bit_rate {
         rows.push(("Bitrate".to_string(), format!("{} kbps ({br} bps)", br / 1000)));
     }
-    if let Some(dur) = s.duration_secs {
+    if !is_image_stream
+        && let Some(dur) = s.duration_secs
+    {
         rows.push(("Duration".to_string(), format!("{dur:.3} s")));
     }
     if s.is_default {
         rows.push(("Default".to_string(), "Yes".to_string()));
+    }
+    if s.is_forced {
+        rows.push(("Forced".to_string(), "Yes".to_string()));
     }
     if s.is_attached_pic {
         rows.push(("Attached Cover Art".to_string(), "Yes".to_string()));
@@ -212,8 +255,8 @@ fn stream_rows(s: &crate::models::media::StreamDetail) -> Vec<(String, String)> 
         rows.push(("Title".to_string(), title.clone()));
     }
     for (k, v) in &s.tags {
-        if k != "language" && k != "title" {
-            rows.push((format!("Tag:{k}"), v.clone()));
+        if k != "language" && k != "title" && !is_mkv_statistics_tag(k) {
+            rows.push((format!("Tag:{k}"), format_metadata_value(v).into_owned()));
         }
     }
     rows
@@ -229,20 +272,21 @@ fn render_text_report(media: &MediaInfo, file_path: &Path) -> String {
     if !media.format_tags.is_empty() {
         let _ = writeln!(out, "\n--- Container Metadata Tags ---");
         for (k, v) in &media.format_tags {
-            let _ = writeln!(out, "{k}: {v}");
+            let _ = writeln!(out, "{k}: {}", format_metadata_value(v));
         }
     }
 
+    let is_pure_still_image = media.is_still_image && !media.has_audio;
     let _ = writeln!(out, "\n--- Streams ({}) ---", media.streams.len());
     for s in &media.streams {
         let _ = writeln!(
             out,
             "\nStream #{} [{}] {}",
             s.index,
-            s.codec_type.to_ascii_uppercase(),
+            stream_type_badge(s, is_pure_still_image),
             s.codec_name.to_ascii_uppercase()
         );
-        for (k, v) in stream_rows(s) {
+        for (k, v) in stream_rows(s, is_pure_still_image) {
             let _ = writeln!(out, "  {k}: {v}");
         }
     }
@@ -262,21 +306,23 @@ fn render_markdown_report(media: &MediaInfo, file_path: &Path) -> String {
         let _ = writeln!(out, "\n## Metadata Tags\n");
         let _ = writeln!(out, "| Tag | Value |\n| --- | --- |");
         for (k, v) in &media.format_tags {
-            let _ = writeln!(out, "| {} | {} |", escape_md(k), escape_md(v));
+            let val = format_metadata_value(v);
+            let _ = writeln!(out, "| {} | {} |", escape_md(k), escape_md(&val));
         }
     }
 
+    let is_pure_still_image = media.is_still_image && !media.has_audio;
     let _ = writeln!(out, "\n## Streams ({})\n", media.streams.len());
     for s in &media.streams {
         let _ = writeln!(
             out,
             "### Stream #{} — {} ({})\n",
             s.index,
-            s.codec_type.to_ascii_uppercase(),
+            stream_type_badge(s, is_pure_still_image),
             s.codec_name.to_ascii_uppercase()
         );
         let _ = writeln!(out, "| Property | Value |\n| --- | --- |");
-        for (k, v) in stream_rows(s) {
+        for (k, v) in stream_rows(s, is_pure_still_image) {
             let _ = writeln!(out, "| {} | {} |", escape_md(&k), escape_md(&v));
         }
         let _ = writeln!(out);
@@ -316,25 +362,27 @@ fn render_html_report(media: &MediaInfo, file_path: &Path) -> String {
     if !media.format_tags.is_empty() {
         let _ = writeln!(out, "<div class=\"card\"><h2>Metadata Tags</h2><table>");
         for (k, v) in &media.format_tags {
+            let val = format_metadata_value(v);
             let _ = writeln!(
                 out,
                 "<tr><th>{}</th><td>{}</td></tr>",
                 escape_html(k),
-                escape_html(v)
+                escape_html(&val)
             );
         }
         let _ = writeln!(out, "</table></div>");
     }
 
+    let is_pure_still_image = media.is_still_image && !media.has_audio;
     for s in &media.streams {
         let _ = writeln!(
             out,
             "<div class=\"card\"><h3>Stream #{} — {} ({})</h3><table>",
             s.index,
-            escape_html(&s.codec_type.to_ascii_uppercase()),
+            escape_html(&stream_type_badge(s, is_pure_still_image)),
             escape_html(&s.codec_name.to_ascii_uppercase())
         );
-        for (k, v) in stream_rows(s) {
+        for (k, v) in stream_rows(s, is_pure_still_image) {
             let _ = writeln!(
                 out,
                 "<tr><th>{}</th><td>{}</td></tr>",
@@ -360,16 +408,18 @@ fn render_csv_report(media: &MediaInfo, file_path: &Path) -> String {
         );
     }
     for (k, v) in &media.format_tags {
+        let val = format_metadata_value(v);
         let _ = writeln!(
             out,
             "metadata,,{},{}",
             escape_csv(k),
-            escape_csv(v)
+            escape_csv(&val)
         );
     }
+    let is_pure_still_image = media.is_still_image && !media.has_audio;
     for s in &media.streams {
-        let sec = format!("stream:{}", s.codec_type);
-        for (k, v) in stream_rows(s) {
+        let sec = format!("stream:{}", stream_type_badge(s, is_pure_still_image).to_ascii_lowercase());
+        for (k, v) in stream_rows(s, is_pure_still_image) {
             let _ = writeln!(
                 out,
                 "{},{},{},{}",

@@ -31,11 +31,13 @@ pub struct StreamDetail {
     pub duration_secs: Option<f64>,
     pub bit_rate: Option<u64>,
     pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u32>,
     pub channels: Option<u32>,
     pub channel_layout: Option<String>,
     pub language: Option<String>,
     pub title: Option<String>,
     pub is_default: bool,
+    pub is_forced: bool,
     pub is_attached_pic: bool,
     pub tags: Vec<(String, String)>,
 }
@@ -298,5 +300,125 @@ pub fn format_bytes(bytes: u64) -> String {
         format!("{:.1} KB", b / KB)
     } else {
         format!("{bytes} B")
+    }
+}
+
+/// Strips Windows `\\?\` / `\\?\UNC\` extended-length prefixes for cleaner UI/report display.
+pub fn display_clean_path(path: &std::path::Path) -> String {
+    let raw = path.display().to_string();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw
+    }
+}
+
+/// Returns a user-friendly image format label for common still-image codecs.
+pub fn friendly_image_codec_label(codec_name: &str) -> Option<&'static str> {
+    match codec_name.to_ascii_lowercase().as_str() {
+        "mjpeg" => Some("JPEG Image"),
+        "png" => Some("PNG Image"),
+        "webp" => Some("WebP Image"),
+        "bmp" => Some("BMP Image"),
+        "tiff" => Some("TIFF Image"),
+        "ico" => Some("ICO Icon"),
+        "gif" => Some("GIF Image"),
+        "jpegxl" => Some("JPEG XL Image"),
+        _ => None,
+    }
+}
+
+/// Computes a simplified aspect ratio string (e.g. `16:9` or `19:6`) from pixel dimensions.
+pub fn format_aspect_ratio(width: u32, height: u32) -> Option<String> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let mut a = width;
+    let mut b = height;
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    Some(format!("{}:{}", width / a, height / a))
+}
+
+/// Returns the display badge label for a stream (`COVER ART`, `IMAGE`, `VIDEO`, `AUDIO`, `SUBTITLE`, etc.).
+pub fn stream_type_badge(stream: &StreamDetail, is_pure_still_image: bool) -> String {
+    if stream.is_attached_pic {
+        "COVER ART".to_string()
+    } else if is_pure_still_image && stream.codec_type == "video" {
+        "IMAGE".to_string()
+    } else if stream.codec_type.is_empty() {
+        "UNKNOWN".to_string()
+    } else {
+        stream.codec_type.to_ascii_uppercase()
+    }
+}
+
+/// Returns true for redundant Matroska/mkvmerge statistics metadata tags (`_STATISTICS_*`, `BPS*`, `DURATION*`, `NUMBER_OF_*`).
+pub fn is_mkv_statistics_tag(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    if upper.starts_with("_STATISTICS_") {
+        return true;
+    }
+    const STAT_BASES: [&str; 4] = ["BPS", "DURATION", "NUMBER_OF_BYTES", "NUMBER_OF_FRAMES"];
+    STAT_BASES.iter().any(|base| {
+        upper == *base
+            || upper
+                .strip_prefix(base)
+                .is_some_and(|rest| rest.starts_with('-'))
+    })
+}
+
+/// Formats a concise stream count summary (e.g. `10 (1 Video, 2 Audio, 7 Subtitles)` or `1 (Still Image)`).
+pub fn format_streams_summary(media: &MediaInfo) -> String {
+    if media.is_still_image && !media.has_audio {
+        return format!("{} (Still Image)", media.streams.len());
+    }
+
+    let mut videos = 0usize;
+    let mut audios = 0usize;
+    let mut subtitles = 0usize;
+    let mut cover_arts = 0usize;
+
+    for s in &media.streams {
+        if s.is_attached_pic {
+            cover_arts += 1;
+        } else {
+            match s.codec_type.as_str() {
+                "video" => videos += 1,
+                "audio" => audios += 1,
+                "subtitle" => subtitles += 1,
+                _ => {}
+            }
+        }
+    }
+
+    let mut parts = Vec::new();
+    if videos > 0 {
+        parts.push(format!("{videos} Video"));
+    }
+    if audios > 0 {
+        parts.push(format!("{audios} Audio"));
+    }
+    if subtitles > 0 {
+        let label = if subtitles == 1 {
+            "Subtitle"
+        } else {
+            "Subtitles"
+        };
+        parts.push(format!("{subtitles} {label}"));
+    }
+    if cover_arts > 0 {
+        parts.push(format!("{cover_arts} Cover Art"));
+    }
+
+    if parts.is_empty() {
+        media.streams.len().to_string()
+    } else {
+        format!("{} ({})", media.streams.len(), parts.join(", "))
     }
 }

@@ -1,9 +1,14 @@
 use crate::ffmpeg::report_export::ReportExportFormat;
 use crate::i18n::{Language, tr};
-use crate::models::media::{MediaInfo, QueuedFile, StreamDetail, format_bytes, format_duration};
+use crate::models::media::{
+    MediaInfo, QueuedFile, StreamDetail, display_clean_path, format_aspect_ratio, format_bytes,
+    format_duration, format_streams_summary, friendly_image_codec_label, is_mkv_statistics_tag,
+    stream_type_badge,
+};
+use crate::models::timestamp::format_metadata_value;
 use crate::ui::theme::{
-    ACCENT_AMBER, ACCENT_BLUE, ACCENT_RED, card_frame, palette, standard_button_height,
-    status_pill, uniform_button, uniform_button_width,
+    ACCENT_BLUE, card_frame, palette, standard_button_height, status_pill, uniform_button,
+    uniform_button_width,
 };
 use eframe::egui::{self, CornerRadius, Frame, Label, Margin, RichText, Stroke};
 
@@ -159,7 +164,7 @@ pub fn render_inspector_panel(
                 ui.add(Label::new(RichText::new(file_name).size(14.5).strong()).wrap());
                 ui.add(
                     Label::new(
-                        RichText::new(item.input_path.display().to_string())
+                        RichText::new(display_clean_path(&item.input_path))
                             .monospace()
                             .size(11.0)
                             .color(palette(ui).text_muted),
@@ -168,7 +173,14 @@ pub fn render_inspector_panel(
                 );
                 if let Some(ref err) = item.probe_error {
                     ui.add_space(6.0);
-                    ui.add(Label::new(RichText::new(err).size(12.0).color(ACCENT_RED)).wrap());
+                    ui.add(
+                        Label::new(
+                            RichText::new(err)
+                                .size(12.0)
+                                .color(palette(ui).accent_red),
+                        )
+                        .wrap(),
+                    );
                 }
             });
 
@@ -197,7 +209,7 @@ pub fn render_inspector_panel(
 
             for stream in &media.streams {
                 ui.add_space(8.0);
-                render_stream_card(ui, lang, stream);
+                render_stream_card(ui, lang, stream, media.is_still_image && !media.has_audio);
             }
 
             ui.add_space(8.0);
@@ -244,24 +256,8 @@ fn render_container_card(ui: &mut egui::Ui, lang: Language, media: &MediaInfo) {
             .map(|bps| format!("{} kbps ({bps} bps)", bps / 1000))
             .unwrap_or_else(|| "N/A".to_string());
 
-        let mut caps = Vec::new();
-        if media.has_video {
-            caps.push("Video");
-        }
-        if media.has_audio {
-            caps.push("Audio");
-        }
-        if media.has_subtitle {
-            caps.push("Subtitle");
-        }
-        if media.is_still_image {
-            caps.push("Still Image");
-        }
-        let streams_val = if caps.is_empty() {
-            media.streams.len().to_string()
-        } else {
-            format!("{} ({})", media.streams.len(), caps.join(", "))
-        };
+        let is_pure_still_image = media.is_still_image && !media.has_audio;
+        let streams_val = format_streams_summary(media);
 
         egui::Grid::new("inspector_container_grid")
             .num_columns(2)
@@ -269,14 +265,23 @@ fn render_container_card(ui: &mut egui::Ui, lang: Language, media: &MediaInfo) {
             .show(ui, |ui| {
                 kv_row(ui, t.inspector_format_label(), &format_val);
                 kv_row(ui, "Size", &size_val);
-                kv_row(ui, t.inspector_duration_label(), &dur_val);
-                kv_row(ui, t.inspector_bitrate_label(), &br_val);
+                if !is_pure_still_image {
+                    kv_row(ui, t.inspector_duration_label(), &dur_val);
+                    kv_row(ui, t.inspector_bitrate_label(), &br_val);
+                }
                 kv_row(ui, t.inspector_streams_section(), &streams_val);
-                if let Some(start) = media.start_time_secs {
+                if !is_pure_still_image
+                    && let Some(start) = media.start_time_secs
+                {
                     kv_row(ui, "Start Time", &format!("{start:.3} s"));
                 }
                 if let Some(score) = media.probe_score {
-                    kv_row(ui, "Probe Score", &format!("{score}/100"));
+                    let score_txt = if is_pure_still_image {
+                        format!("{score}/100 (standard for still image)")
+                    } else {
+                        format!("{score}/100")
+                    };
+                    kv_row(ui, "Probe Score", &score_txt);
                 }
             });
     });
@@ -292,26 +297,33 @@ fn render_metadata_tags_card(ui: &mut egui::Ui, lang: Language, media: &MediaInf
             .spacing(egui::vec2(12.0, 4.0))
             .show(ui, |ui| {
                 for (k, v) in &media.format_tags {
-                    kv_row(ui, k, v);
+                    kv_row(ui, k, &format_metadata_value(v));
                 }
             });
     });
 }
 
-fn render_stream_card(ui: &mut egui::Ui, lang: Language, stream: &StreamDetail) {
+fn render_stream_card(
+    ui: &mut egui::Ui,
+    lang: Language,
+    stream: &StreamDetail,
+    is_pure_still_image: bool,
+) {
     let t = tr(lang);
+    let is_image_stream =
+        stream.is_attached_pic || (is_pure_still_image && stream.codec_type == "video");
     inspector_card(ui, |ui| {
-        let type_upper = if stream.codec_type.is_empty() {
-            "UNKNOWN".to_string()
-        } else {
-            stream.codec_type.to_ascii_uppercase()
-        };
+        let type_upper = stream_type_badge(stream, is_pure_still_image);
         let p = palette(ui);
-        let badge_color = match stream.codec_type.as_str() {
-            "video" => p.accent_blue,
-            "audio" => p.accent_green,
-            "subtitle" => p.accent_amber,
-            _ => p.text_muted,
+        let badge_color = if stream.is_attached_pic {
+            p.accent_amber
+        } else {
+            match stream.codec_type.as_str() {
+                "video" => p.accent_blue,
+                "audio" => p.accent_green,
+                "subtitle" => p.accent_amber,
+                _ => p.text_muted,
+            }
         };
 
         ui.horizontal_wrapped(|ui| {
@@ -325,8 +337,8 @@ fn render_stream_card(ui: &mut egui::Ui, lang: Language, stream: &StreamDetail) 
             if stream.is_default {
                 status_pill(ui, "Default", ACCENT_BLUE);
             }
-            if stream.is_attached_pic {
-                status_pill(ui, "Cover Art", ACCENT_AMBER);
+            if stream.is_forced {
+                status_pill(ui, "Forced", p.accent_amber);
             }
             if let Some(ref code) = stream.language {
                 status_pill(ui, code, p.text_muted);
@@ -338,9 +350,15 @@ fn render_stream_card(ui: &mut egui::Ui, lang: Language, stream: &StreamDetail) 
             .num_columns(2)
             .spacing(egui::vec2(12.0, 4.0))
             .show(ui, |ui| {
-                let codec_val = match stream.codec_long_name.as_deref() {
-                    Some(long) if !long.is_empty() => format!("{} ({long})", stream.codec_name),
-                    _ => stream.codec_name.clone(),
+                let codec_val = if is_image_stream
+                    && let Some(friendly) = friendly_image_codec_label(&stream.codec_name)
+                {
+                    format!("{} ({friendly})", stream.codec_name)
+                } else {
+                    match stream.codec_long_name.as_deref() {
+                        Some(long) if !long.is_empty() => format!("{} ({long})", stream.codec_name),
+                        _ => stream.codec_name.clone(),
+                    }
                 };
                 kv_row(ui, "Codec", &codec_val);
 
@@ -356,6 +374,11 @@ fn render_stream_card(ui: &mut egui::Ui, lang: Language, stream: &StreamDetail) 
                 }
                 if let (Some(w), Some(h)) = (stream.width, stream.height) {
                     kv_row(ui, t.resolution(), &format!("{w}x{h}"));
+                    if is_image_stream
+                        && let Some(ar) = format_aspect_ratio(w, h)
+                    {
+                        kv_row(ui, "Aspect Ratio", &ar);
+                    }
                 }
                 if let Some(ref pix) = stream.pixel_format {
                     kv_row(ui, t.pixel_format(), pix);
@@ -373,16 +396,28 @@ fn render_stream_card(ui: &mut egui::Ui, lang: Language, stream: &StreamDetail) 
                 if !color_parts.is_empty() {
                     kv_row(ui, "Color", &color_parts.join(" / "));
                 }
-                if let Some(fps) = stream.fps {
+                if !is_image_stream
+                    && let Some(fps) = stream.fps
+                {
                     let avg = stream.avg_frame_rate.as_deref().unwrap_or("-");
                     let r = stream.r_frame_rate.as_deref().unwrap_or("-");
                     kv_row(ui, t.frame_rate(), &format!("{fps:.3} fps (avg: {avg}, r: {r})"));
                 }
-                if let Some(frames) = stream.nb_frames {
-                    kv_row(ui, "Frames", &frames.to_string());
+                if !is_image_stream
+                    && let Some(frames) = stream.nb_frames
+                {
+                    let count_label = if stream.codec_type == "subtitle" {
+                        "Elements"
+                    } else {
+                        "Frames"
+                    };
+                    kv_row(ui, count_label, &frames.to_string());
                 }
                 if let Some(sr) = stream.sample_rate {
                     kv_row(ui, t.sample_rate(), &format!("{sr} Hz"));
+                }
+                if let Some(bd) = stream.bit_depth {
+                    kv_row(ui, "Bit Depth", &format!("{bd}-bit"));
                 }
                 if let Some(ch) = stream.channels {
                     let layout = stream
@@ -395,7 +430,9 @@ fn render_stream_card(ui: &mut egui::Ui, lang: Language, stream: &StreamDetail) 
                 if let Some(br) = stream.bit_rate {
                     kv_row(ui, t.metric_bitrate(), &format!("{} kbps ({br} bps)", br / 1000));
                 }
-                if let Some(dur) = stream.duration_secs {
+                if !is_image_stream
+                    && let Some(dur) = stream.duration_secs
+                {
                     kv_row(ui, t.inspector_duration_label(), &format!("{dur:.3} s"));
                 }
                 if let Some(ref lang_code) = stream.language {
@@ -405,8 +442,8 @@ fn render_stream_card(ui: &mut egui::Ui, lang: Language, stream: &StreamDetail) 
                     kv_row(ui, "Title", title);
                 }
                 for (k, v) in &stream.tags {
-                    if k != "language" && k != "title" {
-                        kv_row(ui, k, v);
+                    if k != "language" && k != "title" && !is_mkv_statistics_tag(k) {
+                        kv_row(ui, k, &format_metadata_value(v));
                     }
                 }
             });
